@@ -1,0 +1,6 @@
+.venv/
+data/
+*.npy
+
+.DS_Store
+__pycache__/
