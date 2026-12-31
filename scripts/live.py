@@ -19,6 +19,10 @@ from face_utils import (
 
 EMBEDDINGS_PATH = PROJECT_ROOT / "data" / "person.npy"
 RECOGNIZER_MODEL = PROJECT_ROOT / "models" / "face_recognition_sface_2021dec.onnx"
+SHAN_DIR = PROJECT_ROOT / "data" / "shan"
+MUNEEB_DIR = PROJECT_ROOT / "data" / "muneeb"
+UZAIR_DIR = PROJECT_ROOT / "data" / "uzair"
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png"}
 DEFAULT_THRESHOLD = 0.363
 FEATURE_SIZE = 128
 MIN_PHOTOS = 10
@@ -89,6 +93,30 @@ def load_reference_embeddings() -> np.ndarray:
             "Run scripts/capture.py, then scripts/enroll.py."
         )
     return embeddings
+
+
+def load_photo_embeddings(
+    folder: Path, detector: cv2.FaceDetectorYN, recognizer: cv2.FaceRecognizerSF
+) -> np.ndarray | None:
+    """Build normalized embeddings from a folder, or None if it has no photos."""
+    if not folder.is_dir():
+        return None
+
+    embeddings = []
+    for path in sorted(folder.iterdir()):
+        if path.suffix.lower() not in IMAGE_EXTENSIONS:
+            continue
+        image = cv2.imread(str(path))
+        if image is None:
+            raise ValueError(f"OpenCV could not read image: {path}")
+        image = resize_image(image)
+        faces = detect_faces(image, detector)
+        face_count = 0 if faces is None else len(faces)
+        if face_count != 1:
+            raise ValueError(f"Expected one face in {path}; detected {face_count}.")
+        feature = recognizer.feature(recognizer.alignCrop(image, faces[0])).reshape(-1)
+        embeddings.append(feature / np.linalg.norm(feature))
+    return np.stack(embeddings) if embeddings else None
 
 
 def draw_name_tag(
@@ -168,6 +196,9 @@ def main() -> int:
             raise RuntimeError(
                 f"OpenCV could not load face recognizer: {RECOGNIZER_MODEL}"
             )
+        shan_embeddings = load_photo_embeddings(SHAN_DIR, detector, recognizer)
+        muneeb_embeddings = load_photo_embeddings(MUNEEB_DIR, detector, recognizer)
+        uzair_embeddings = load_photo_embeddings(UZAIR_DIR, detector, recognizer)
     except (OSError, RuntimeError, ValueError, cv2.error) as error:
         print(error, file=sys.stderr)
         return 1
@@ -216,8 +247,22 @@ def main() -> int:
                     feature = feature / norm
                     score = match_score(reference_embeddings, feature)
                     frame_scores.append(score)
+                    # Calibration keeps using Awais's score; the tag uses the best.
+                    best_name = args.name
+                    if shan_embeddings is not None:
+                        shan_score = match_score(shan_embeddings, feature)
+                        if shan_score > score:
+                            best_name, score = "Shan", shan_score
+                    if muneeb_embeddings is not None:
+                        muneeb_score = match_score(muneeb_embeddings, feature)
+                        if muneeb_score > score:
+                            best_name, score = "Muneeb", muneeb_score
+                    if uzair_embeddings is not None:
+                        uzair_score = match_score(uzair_embeddings, feature)
+                        if uzair_score > score:
+                            best_name, score = "Uzair", uzair_score
                     matched = score >= args.threshold
-                    label = args.name if matched else "Unknown"
+                    label = best_name if matched else "Unknown"
                     draw_name_tag(
                         display, face, display_scale, f"{label} {score:.2f}", matched
                     )
